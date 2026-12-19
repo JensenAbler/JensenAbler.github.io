@@ -15,6 +15,10 @@ and moved here in December 2026.
   site's shared Back and fullscreen buttons (`/portfolio-controls.js`). The connection status moved down
   to make room for them.
 - Unused UI components and server-only packages were dropped.
+- MIDI is sturdier: the Start click asks for MIDI access again if the first request was refused or
+  dismissed, the device list is re-read every second so a controller plugged in later is found, and
+  the status line says when the browser has no Web MIDI (Safari) or access is blocked, with an
+  Allow MIDI button and, inside the jensenabler.com panel, a link to open the page on its own.
 
 ## Build
 

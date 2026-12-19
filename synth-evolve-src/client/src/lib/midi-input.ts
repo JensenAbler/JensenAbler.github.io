@@ -10,6 +10,14 @@ export interface MidiEvent {
 
 export type MidiEventCallback = (event: MidiEvent) => void;
 
+/**
+ * Where MIDI access stands, so the UI can say why no device shows up.
+ * - unsupported: this browser has no Web MIDI (Safari on Mac, iPhone and iPad).
+ * - blocked: the browser or the page embedding this one refused access
+ *   (permission prompt dismissed or denied, or the iframe lacks allow="midi").
+ */
+export type MidiAccessState = 'pending' | 'ready' | 'unsupported' | 'blocked';
+
 export class MidiInput {
   private midiAccess: MIDIAccess | null = null;
   private inputs: Map<string, MIDIInput> = new Map();
@@ -18,15 +26,34 @@ export class MidiInput {
   private touchMeDetected: boolean = false;
   private lastEventTime: number = 0;
   private eventCount: number = 0;
+  private accessState: MidiAccessState = 'pending';
+  private accessError: string = '';
+  private requesting: Promise<boolean> | null = null;
 
-  async initialize(): Promise<boolean> {
+  /**
+   * Asks the browser for MIDI access. Safe to call again (for example from a
+   * click) after a refusal: the earlier failure does not stick.
+   */
+  initialize(): Promise<boolean> {
+    if (this.midiAccess) return Promise.resolve(true);
+    if (this.requesting) return this.requesting;
+    this.requesting = this.requestAccess().finally(() => {
+      this.requesting = null;
+    });
+    return this.requesting;
+  }
+
+  private async requestAccess(): Promise<boolean> {
     try {
-      if (!navigator.requestMIDIAccess) {
+      if (typeof navigator === 'undefined' || !navigator.requestMIDIAccess) {
         console.log('Web MIDI API not supported');
+        this.accessState = 'unsupported';
         return false;
       }
 
       this.midiAccess = await navigator.requestMIDIAccess();
+      this.accessState = 'ready';
+      this.accessError = '';
       
       // Set up connection state change handler
       this.midiAccess.onstatechange = (event) => {
@@ -38,19 +65,45 @@ export class MidiInput {
 
       return true;
     } catch (error) {
-      console.error('Failed to initialize MIDI:', error);
+      console.warn('Failed to initialize MIDI:', error);
+      this.accessState = 'blocked';
+      this.accessError = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
       return false;
     }
   }
 
-  private connectInputs(): void {
-    if (!this.midiAccess) return;
+  getAccessState(): MidiAccessState {
+    return this.accessState;
+  }
 
+  getAccessError(): string {
+    return this.accessError;
+  }
+
+  /**
+   * Re-reads the browser's input list. Adds devices plugged in after load and
+   * drops ones that went away, in case a statechange event was missed.
+   */
+  refreshInputs(): void {
+    if (!this.midiAccess) return;
+    const present = new Set<string>();
     this.midiAccess.inputs.forEach((input, id) => {
+      if (input.state === 'disconnected') return;
+      present.add(id);
       this.connectInput(input, id);
     });
-
+    for (const id of Array.from(this.inputs.keys())) {
+      if (!present.has(id)) this.inputs.delete(id);
+    }
+    this.touchMeDetected = Array.from(this.inputs.values()).some((input) => {
+      const name = input.name?.toLowerCase() || '';
+      return name.includes('touchme') || name.includes('playtronica');
+    });
     this.isConnected = this.inputs.size > 0;
+  }
+
+  private connectInputs(): void {
+    this.refreshInputs();
   }
 
   private connectInput(input: MIDIInput, id: string): void {
@@ -169,7 +222,9 @@ export class MidiInput {
     touchMeDetected: boolean;
     deviceCount: number;
     deviceNames: string[];
+    accessState: MidiAccessState;
   } {
+    this.refreshInputs();
     const deviceNames: string[] = [];
     this.inputs.forEach((input) => {
       if (input.name) {
@@ -181,7 +236,8 @@ export class MidiInput {
       isConnected: this.isConnected,
       touchMeDetected: this.touchMeDetected,
       deviceCount: this.inputs.size,
-      deviceNames
+      deviceNames,
+      accessState: this.accessState
     };
   }
 

@@ -9,7 +9,7 @@ import { ParameterPanel, ParameterOverrides } from '@/components/ParameterPanel'
 import { AttractorEditor } from '@/components/AttractorEditor';
 import { DrawingCanvas } from '@/components/DrawingCanvas';
 import { AudioEngine } from '@/lib/audio-engine';
-import { MidiInput, MidiEvent } from '@/lib/midi-input';
+import { MidiInput, MidiEvent, type MidiAccessState } from '@/lib/midi-input';
 import { CanvasOscilloscope } from '@/lib/oscilloscope-canvas';
 import { processStrokeForAudio, extractFourierFromPath, type Point } from '@/lib/path-utils';
 import { 
@@ -43,7 +43,8 @@ export default function Synthesizer() {
   const [midiStatus, setMidiStatus] = useState({
     isConnected: false,
     touchMeDetected: false,
-    deviceNames: [] as string[]
+    deviceNames: [] as string[],
+    accessState: 'pending' as MidiAccessState
   });
   const [grammarState, setGrammarState] = useState({
     shape: 'circle',
@@ -488,7 +489,8 @@ export default function Synthesizer() {
       setMidiStatus({
         isConnected: status.isConnected,
         touchMeDetected: status.touchMeDetected,
-        deviceNames: status.deviceNames
+        deviceNames: status.deviceNames,
+        accessState: status.accessState
       });
     });
 
@@ -501,7 +503,8 @@ export default function Synthesizer() {
         setMidiStatus({
           isConnected: status.isConnected,
           touchMeDetected: status.touchMeDetected,
-          deviceNames: status.deviceNames
+          deviceNames: status.deviceNames,
+          accessState: status.accessState
         });
       }
     }, 1000);
@@ -618,6 +621,23 @@ export default function Synthesizer() {
     };
   }, [audioStarted]);
 
+  // Ask for MIDI again from a click. Browsers that dismissed or refused the
+  // first request (for example when the page went full screen while the
+  // permission prompt was up) get another chance here.
+  const retryMidi = useCallback(() => {
+    const midiInput = midiInputRef.current;
+    if (!midiInput || midiInput.getAccessState() === 'ready') return;
+    midiInput.initialize().then(() => {
+      const status = midiInput.getConnectionStatus();
+      setMidiStatus({
+        isConnected: status.isConnected,
+        touchMeDetected: status.touchMeDetected,
+        deviceNames: status.deviceNames,
+        accessState: status.accessState
+      });
+    });
+  }, []);
+
   // Handle audio start
   const handleStart = useCallback(() => {
     if (audioEngineRef.current) {
@@ -625,7 +645,8 @@ export default function Synthesizer() {
       setAudioStarted(true);
       setShowStartOverlay(false);
     }
-  }, []);
+    retryMidi();
+  }, [retryMidi]);
 
   // Handle click anywhere to start audio
   const handleCanvasClick = useCallback(() => {
@@ -662,6 +683,8 @@ export default function Synthesizer() {
         touchMeDetected={midiStatus.touchMeDetected}
         deviceNames={midiStatus.deviceNames}
         audioActive={audioStarted}
+        midiAccessState={midiStatus.accessState}
+        onRetryMidi={retryMidi}
       />
 
       {/* Grammar State Display */}
